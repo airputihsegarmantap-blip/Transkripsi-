@@ -54,7 +54,7 @@ function tone(seconds, rate = 16000) {
     res.writeHead(200, { "Content-Type": type }); fs.createReadStream(f).pipe(res);
   }).listen(0);
   const base = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ["--no-sandbox"] } : {});
   const ctx = await browser.newContext({ viewport: { width: 412, height: 860 }, acceptDownloads: true, colorScheme: process.env.DARK ? "dark" : "light" });
   const page = await ctx.newPage();
   const errors = [];

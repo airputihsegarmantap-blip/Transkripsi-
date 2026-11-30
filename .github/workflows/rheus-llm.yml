@@ -107,7 +107,7 @@ jobs:
               w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
               w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(32000)))
           body = json.dumps({"audio": base64.b64encode(buf.getvalue()).decode()}).encode()
-          req = urllib.request.Request(sys.argv[1] + "/whisper", data=body, headers={"Content-Type": "application/json"})
+          req = urllib.request.Request(sys.argv[1] + "/whisper", data=body, headers={"Content-Type": "application/json", "User-Agent": "SiLengkap-CI/2.1"})
           try:
               r = urllib.request.urlopen(req, timeout=90); print(r.status, r.read()[:600].decode())
           except urllib.error.HTTPError as e:

@@ -30,8 +30,11 @@ jobs:
       - name: Uji tampilan aplikasi di Chromium (riwayat, ekspor, tanya video, cari, Whisper, kripto)
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
-          npx playwright install --with-deps chromium
-          node eval/app_e2e.js
+          # Runner baru (mis. Ubuntu 26.04) belum didukung unduhan Chromium Playwright: pakai Chrome bawaan runner.
+          CHROME_BIN=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)
+          if [ -z "$CHROME_BIN" ]; then npx playwright install --with-deps chromium; fi
+          echo "Browser: ${CHROME_BIN:-chromium Playwright}"
+          CHROME_BIN="$CHROME_BIN" node eval/app_e2e.js
 
       - name: Ambil model TranscriptBot terbaru dari Rheus Cloud
         run: |
