@@ -13,9 +13,14 @@
  *   POST /chat      {messages}   → SSE: event "sources" lalu token-token jawaban
  *   POST /summarize {title,text} → SSE: ringkasan video (TranscriptBot 4, mode AI)
  *   GET  /transcript?v=ID        → subtitle YouTube (cadangan bila HP kena batas 429)
+ *   POST /ask-video {title,paragraphs,messages} → SSE: tanya jawab tentang isi satu video
+ *   POST /whisper   {audio,language?} → transkripsi audio (Whisper) untuk file tanpa subtitle
  */
 
 export const MODEL = "@cf/meta/llama-3.2-3b-instruct";
+// Whisper: large-v3-turbo (audio base64) lebih akurat; model whisper lama (array byte) dipakai bila gagal.
+export const WHISPER = "@cf/openai/whisper-large-v3-turbo";
+export const WHISPER_OLD = "@cf/openai/whisper";
 const UA = "SiLengkap-Rheus/2.0 (+https://github.com/airputihsegarmantap-blip/Transkripsi-)";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -27,11 +32,11 @@ const enc = new TextEncoder();
 
 // ---------------------------------------------------------------- batas pemakaian (per isolate)
 const hits = new Map();
-function limited(ip, max = 20, windowMs = 60_000) {
+function limited(key, max = 20, windowMs = 60_000) {
   const now = Date.now();
-  const h = (hits.get(ip) || []).filter((t) => now - t < windowMs);
+  const h = (hits.get(key) || []).filter((t) => now - t < windowMs);
   h.push(now);
-  hits.set(ip, h);
+  hits.set(key, h);
   if (hits.size > 5000) hits.clear();
   return h.length > max;
 }
@@ -184,6 +189,127 @@ ${text}`;
   return streamWith(ctx, ai, "");
 }
 
+// ---------------------------------------------------------------- tanya jawab isi video
+const mmss = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+
+/** Potong transkrip (paragraf ber-stempel waktu) menjadi bagian ±`size` karakter. */
+export function videoChunks(paragraphs, size = 1200) {
+  const out = [];
+  let cur = null;
+  for (const p of paragraphs) {
+    const text = String((p && p.text) || "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const start = Number(p.start) || 0;
+    if (!cur || cur.x.length + text.length > size) { cur = { start, x: text }; out.push(cur); } else cur.x += " " + text;
+  }
+  return out;
+}
+
+/** Pilih bagian transkrip yang paling relevan (urut waktu). Video pendek: semua bagian dipakai. */
+export function pickChunks(chunks, q, budget = 12_000) {
+  const total = chunks.reduce((a, c) => a + c.x.length, 0);
+  if (total <= budget) return chunks;
+  const docs = chunks.map((c, i) => ({ t: "", x: c.x, ts: 0, i }));
+  const ranked = rank(docs, q, chunks.length);
+  const picked = new Set();
+  let used = 0;
+  // Bagian pembuka selalu ikut (biasanya berisi topik video), lalu yang paling relevan.
+  // Lalu tetangga bagian relevan (konteks sebelum/sesudah) bila anggaran masih cukup.
+  const hitsIdx = ranked.map((d) => d.i);
+  const order = [0, ...hitsIdx, ...hitsIdx.flatMap((i) => [i + 1, i - 1])].filter((i) => i >= 0 && i < chunks.length);
+  for (const i of order) {
+    if (picked.has(i) || used + chunks[i].x.length > budget) continue;
+    picked.add(i); used += chunks[i].x.length;
+  }
+  return [...picked].sort((a, b) => a - b).map((i) => chunks[i]);
+}
+
+export function videoPrompt(title, chunks) {
+  return `Kamu adalah Rheus, asisten AI di aplikasi SiLengkap. Pengguna bertanya tentang ISI SATU VIDEO.
+Aturan:
+- Jawab HANYA berdasarkan TRANSKRIP di bawah. Jangan menambah fakta dari luar video.
+- Sebut letak bagian yang kamu pakai dengan stempel waktunya, persis seperti [12:34].
+- Jika transkrip tidak membahas hal yang ditanyakan, katakan terus terang bahwa video ini tidak membahasnya.
+- Transkrip dibuat otomatis, jadi bisa ada salah dengar. Bila sebuah kata tampak janggal, sebutkan dengan hati-hati.
+- Jawab dalam Bahasa Indonesia, ringkas (maksimal ±150 kata kecuali diminta lebih), pakai poin bila membantu.
+
+Judul video: ${String(title || "(tanpa judul)").slice(0, 200)}
+TRANSKRIP (potongan, urut waktu):
+${chunks.map((c) => `[${mmss(c.start)}] ${c.x}`).join("\n\n")}`;
+}
+
+async function askVideo(req, env, ctx) {
+  const body = await req.json().catch(() => ({}));
+  const paragraphs = (Array.isArray(body.paragraphs) ? body.paragraphs : []).slice(0, 4000);
+  const msgs = (Array.isArray(body.messages) ? body.messages : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1500) }));
+  const last = [...msgs].reverse().find((m) => m.role === "user");
+  if (!last) return json({ error: "Pertanyaan kosong." }, 400);
+  const chunks = videoChunks(paragraphs);
+  if (!chunks.length) return json({ error: "Transkrip kosong." }, 400);
+  const prevUser = msgs.filter((m) => m.role === "user").slice(-2, -1)[0];
+  const q = tokens(last.content).length < 3 && prevUser ? `${prevUser.content} ${last.content}` : last.content;
+  const picked = pickChunks(chunks, q);
+  const ai = await env.AI.run(MODEL, {
+    messages: [{ role: "system", content: videoPrompt(body.title, picked) }, ...msgs],
+    stream: true, max_tokens: 600, temperature: 0.2,
+  });
+  const src = picked.map((c) => ({ start: c.start, label: mmss(c.start) }));
+  return streamWith(ctx, ai, `event: sources\ndata: ${JSON.stringify(src)}\n\n`);
+}
+
+// ---------------------------------------------------------------- Whisper (file audio/video dari HP)
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Samakan keluaran berbagai versi Whisper menjadi {text, language, segments:[{start,end,text}]}. */
+export function normalizeWhisper(r) {
+  r = r || {};
+  const info = r.transcription_info || {};
+  let segments = [];
+  if (Array.isArray(r.segments) && r.segments.length) {
+    segments = r.segments.map((s) => ({ start: +s.start || 0, end: +s.end || 0, text: String(s.text || "").trim() }));
+  } else if (Array.isArray(r.words) && r.words.length) {
+    // whisper lama: hanya stempel waktu per kata → kelompokkan per ±8 detik.
+    let cur = null;
+    for (const w of r.words) {
+      const st = +w.start || 0, en = +w.end || st;
+      if (!cur || st - cur.start > 8) { cur = { start: st, end: en, text: "" }; segments.push(cur); }
+      cur.text += (cur.text ? " " : "") + String(w.word || "").trim();
+      cur.end = en;
+    }
+  } else if (r.text) segments = [{ start: 0, end: 0, text: String(r.text).trim() }];
+  segments = segments.filter((s) => s.text);
+  const text = String(r.text || segments.map((s) => s.text).join(" ")).trim();
+  return { text, language: info.language || r.language || "", segments };
+}
+
+async function whisper(req, env) {
+  const body = await req.json().catch(() => ({}));
+  const audio = typeof body.audio === "string" ? body.audio.replace(/^data:[^,]*,/, "") : "";
+  if (audio.length < 100) return json({ error: "Audio kosong." }, 400);
+  if (audio.length > 12_000_000) return json({ error: "Potongan audio terlalu besar (maks ±8 MB)." }, 413);
+  const language = /^[a-z]{2}$/.test(body.language || "") ? body.language : undefined;
+  const errors = [];
+  const tries = [
+    () => env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(language ? { language } : {}) }),
+    () => env.AI.run(WHISPER, { audio, ...(language ? { language } : {}) }),
+    () => env.AI.run(WHISPER_OLD, { audio: [...b64ToBytes(audio)] }),
+  ];
+  for (const run of tries) {
+    try {
+      const out = normalizeWhisper(await run());
+      return json({ ...out, model: errors.length < 2 ? WHISPER : WHISPER_OLD });
+    } catch (e) { errors.push(String((e && e.message) || e).slice(0, 160)); }
+  }
+  return json({ error: "Whisper gagal memproses audio ini.", detail: errors.join(" | ") }, 502);
+}
+
 // ---------------------------------------------------------------- subtitle YouTube (cadangan)
 const decode = (s) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
   .replace(/&#39;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
@@ -264,8 +390,12 @@ export default {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
     const ip = req.headers.get("CF-Connecting-IP") || "?";
     try {
-      if (url.pathname === "/health") return json({ ok: true, name: "Rheus", model: MODEL });
-      if (limited(ip)) return json({ error: "Terlalu banyak permintaan. Tunggu sebentar." }, 429);
+      if (url.pathname === "/health") return json({ ok: true, name: "Rheus", model: MODEL, whisper: WHISPER, features: ["chat", "summarize", "transcript", "ask-video", "whisper"] });
+      // Whisper dipanggil sekali per potongan audio, jadi batasnya lebih longgar.
+      const isWhisper = url.pathname === "/whisper";
+      if (limited((isWhisper ? "w:" : "") + ip, isWhisper ? 60 : 20)) return json({ error: "Terlalu banyak permintaan. Tunggu sebentar." }, 429);
+      if (isWhisper && req.method === "POST") return await whisper(req, env);
+      if (url.pathname === "/ask-video" && req.method === "POST") return await askVideo(req, env, ctx);
       if (url.pathname === "/chat" && req.method === "POST") return await chat(req, env, ctx);
       if (url.pathname === "/summarize" && req.method === "POST") return await summarize(req, env, ctx);
       if (url.pathname === "/transcript") return await transcript(url);

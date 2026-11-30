@@ -52,6 +52,16 @@ def kraken():
 def fake_get(url):
     if "kraken" in url:
         return kraken()
+    if "coins/markets" in url:
+        spark = [100 + i for i in range(168)]
+        return json.dumps([{"id": "bitcoin", "symbol": "btc", "name": "Bitcoin", "image": "https://img/btc.png", "market_cap_rank": 1, "current_price": 74007,
+                            "market_cap": 1.46e12, "total_volume": 2.8e10, "high_24h": 75000, "low_24h": 73000, "price_change_percentage_24h": 1.1,
+                            "price_change_percentage_1h_in_currency": 0.2, "price_change_percentage_24h_in_currency": 1.13, "price_change_percentage_7d_in_currency": -3.4,
+                            "circulating_supply": 19.9e6, "max_supply": 21e6, "ath": 126000, "ath_change_percentage": -41.2, "ath_date": "2025-10-06T00:00:00Z",
+                            "sparkline_in_7d": {"price": spark}},
+                           {"id": "tether", "symbol": "usdt", "name": "Tether", "image": None, "market_cap_rank": 3, "current_price": 1.0, "market_cap": 1.8e11,
+                            "total_volume": 5e10, "price_change_percentage_24h": None, "circulating_supply": 1.8e11, "max_supply": None, "sparkline_in_7d": None},
+                           {"id": "rusak", "symbol": "x", "name": "Tanpa harga", "current_price": None}])
     if "simple/price" in url:
         return '{"bitcoin":{"usd":74007,"usd_24h_vol":28283954460.9,"usd_24h_change":1.13,"idr":1346530208}}'
     if "alternative.me" in url:
@@ -307,6 +317,13 @@ def test_cloud_snapshot_and_retention(tmp_path):
     assert m["stories"]["finansial"] >= 3 and m["hoaxClaims"] >= 1
     k = json.load(open(os.path.join(out, "knowledge.json")))
     assert len(k["docs"]) > 5
+    c = json.load(open(os.path.join(out, "crypto.json")))
+    assert [x["id"] for x in c["coins"]] == ["bitcoin", "tether"]          # koin tanpa harga dibuang
+    btc = c["coins"][0]
+    assert btc["sym"] == "BTC" and btc["ch7d"] == -3.4 and btc["ch24h"] == 1.13 and len(btc["spark"]) == 42
+    assert btc["spark"][0] == 100 and btc["spark"][-1] == 267                 # titik awal & akhir dipertahankan
+    assert c["coins"][1]["spark"] == [] and c["coins"][1]["ch24h"] is None
+    assert abs(c["usdIdr"] - 1346530208 / 74007) < 1e-6
 
 
 def test_js_constants_up_to_date():

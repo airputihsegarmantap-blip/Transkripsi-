@@ -34,6 +34,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONObject
+import java.io.OutputStreamWriter
 import java.util.concurrent.Executors
 
 /**
@@ -53,6 +54,17 @@ class MainActivity : Activity() {
     private var controller: MediaController? = null
     private var lightTheme = false
     private var music: MusicPanel? = null
+    private var pendingRoute: String? = null
+    // File audio/video untuk Whisper & simpan berkas (Storage Access Framework, tanpa izin penyimpanan).
+    private var audioCallId = 0
+    private var audioChunks: List<LongArray> = emptyList()
+    private var saveCallId = 0
+    private var saveText = ""
+
+    companion object {
+        private const val REQ_AUDIO = 41
+        private const val REQ_SAVE = 42
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +96,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 pageReady = true
                 pendingShare?.let { emit("share", JSONObject().put("text", it)); pendingShare = null }
+                pendingRoute?.let { emit("route", JSONObject().put("route", it)); pendingRoute = null }
             }
         }
         web.addJavascriptInterface(Bridge(), "Native")
@@ -97,6 +110,11 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // Dibuka dari notifikasi: arahkan ke halaman/artikel terkait.
+        intent?.getStringExtra(AlertWorker.EXTRA_ROUTE)?.let { r ->
+            intent.removeExtra(AlertWorker.EXTRA_ROUTE)
+            if (pageReady) emit("route", JSONObject().put("route", r)) else pendingRoute = r
+        }
         if (intent?.action != Intent.ACTION_SEND) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         if (pageReady) emit("share", JSONObject().put("text", text)) else pendingShare = text
@@ -124,6 +142,44 @@ class MainActivity : Activity() {
         io.shutdownNow()
         web.destroy()
         super.onDestroy()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        when (requestCode) {
+            REQ_AUDIO -> {
+                val id = audioCallId
+                if (resultCode != RESULT_OK || uri == null) { reject(id, "BATAL"); return }
+                io.execute {
+                    try {
+                        val d = AudioDecoder.decode(this, uri) { pct -> emit("audio", JSONObject().put("pct", pct)) }
+                        audioChunks = d.chunks
+                        val chunks = org.json.JSONArray()
+                        d.chunks.forEach { c -> chunks.put(org.json.JSONArray().put(c[0].toDouble() / AudioDecoder.RATE).put(c[1].toDouble() / AudioDecoder.RATE)) }
+                        resolve(id, JSONObject().put("name", d.name).put("seconds", d.seconds).put("chunks", chunks))
+                    } catch (e: AudioDecoder.DecodeException) {
+                        reject(id, e.message ?: "Gagal membaca file.")
+                    } catch (e: Throwable) {
+                        reject(id, "Gagal membaca file: ${e.javaClass.simpleName}")
+                    }
+                }
+            }
+            REQ_SAVE -> {
+                val id = saveCallId
+                val text = saveText
+                saveText = ""
+                if (resultCode != RESULT_OK || uri == null) { reject(id, "BATAL"); return }
+                io.execute {
+                    try {
+                        contentResolver.openOutputStream(uri)!!.use { os -> OutputStreamWriter(os, Charsets.UTF_8).use { it.write(text) } }
+                        resolve(id, "ok")
+                    } catch (e: Exception) {
+                        reject(id, "Gagal menyimpan: ${e.message}")
+                    }
+                }
+            }
+        }
     }
 
     // --- Mengirim hasil ke JavaScript -------------------------------------------------
@@ -317,6 +373,65 @@ class MainActivity : Activity() {
                 cm.setPrimaryClip(ClipData.newPlainText("SiLengkap", text))
                 Toast.makeText(this@MainActivity, "Tersalin", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        /** Pilih file audio/video lalu ubah menjadi potongan WAV 16 kHz (untuk Whisper). */
+        @JavascriptInterface
+        fun pickAudio(id: Int) {
+            runOnUiThread {
+                audioCallId = id
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(pick, REQ_AUDIO)
+                } catch (e: Exception) { reject(id, "Tidak ada aplikasi pemilih file di HP ini.") }
+            }
+        }
+
+        /** Potongan audio ke-`index` sebagai WAV base64. */
+        @JavascriptInterface
+        fun audioChunk(id: Int, index: Int) {
+            io.execute {
+                try {
+                    val c = audioChunks[index]
+                    resolve(id, AudioDecoder.chunkBase64(this@MainActivity, c[0], c[1]))
+                } catch (e: Exception) { reject(id, "Potongan audio tidak tersedia.") }
+            }
+        }
+
+        @JavascriptInterface
+        fun audioClear() { audioChunks = emptyList(); io.execute { AudioDecoder.clear(this@MainActivity) } }
+
+        /** Simpan teks sebagai file (pengguna memilih folder & nama lewat pemilih file Android). */
+        @JavascriptInterface
+        fun saveFile(id: Int, name: String, mime: String, text: String) {
+            runOnUiThread {
+                saveCallId = id
+                saveText = text
+                val create = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = mime
+                    putExtra(Intent.EXTRA_TITLE, name)
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(create, REQ_SAVE)
+                } catch (e: Exception) { reject(id, "Tidak ada aplikasi pengelola file di HP ini.") }
+            }
+        }
+
+        /** Pengaturan notifikasi (JSON): {news, btc, btcPct, minSources, cloud[]}. */
+        @JavascriptInterface
+        fun setAlerts(json: String) {
+            try {
+                AlertWorker.configure(applicationContext, json)
+                val o = JSONObject(json)
+                if (o.optBoolean("news") || o.optBoolean("btc")) main.post { askNotificationPermission() }
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface

@@ -89,3 +89,27 @@ jobs:
           print("sumber:", len(src), "| potongan:", chunks, "| format:", sorted(style))
           print("JAWABAN:", txt[:900] or "(KOSONG!)")
           PY
+
+      - name: Cek fitur baru (tanya isi video & Whisper) di Cloudflare sungguhan
+        run: |
+          [ -z "$CLOUDFLARE_API_TOKEN" ] && exit 0
+          sub=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c "import json,sys;print(json.load(sys.stdin)['result']['subdomain'])")
+          url="https://rheus-llm.$sub.workers.dev"
+          echo "--- /ask-video"
+          curl -sN -m 90 -X POST "$url/ask-video" -H "Content-Type: application/json" \
+            -d '{"title":"Tes","paragraphs":[{"start":0,"text":"Halo, hari ini kita membahas cara menanam cabai di pot."},{"start":65,"text":"Pertama, siapkan pot berdiameter tiga puluh sentimeter dan tanah gembur."}],"messages":[{"role":"user","content":"Berapa ukuran pot yang disarankan?"}]}' | head -c 1500; echo
+          echo "--- /whisper (nada 2 detik — hanya menguji format permintaan diterima)"
+          python3 - "$url" <<'PY'
+          import base64, io, json, math, struct, sys, urllib.request, wave
+          buf = io.BytesIO()
+          with wave.open(buf, "wb") as w:
+              w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+              w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(32000)))
+          body = json.dumps({"audio": base64.b64encode(buf.getvalue()).decode()}).encode()
+          req = urllib.request.Request(sys.argv[1] + "/whisper", data=body, headers={"Content-Type": "application/json"})
+          try:
+              r = urllib.request.urlopen(req, timeout=90); print(r.status, r.read()[:600].decode())
+          except urllib.error.HTTPError as e:
+              print(e.code, e.read()[:600].decode())
+          PY
