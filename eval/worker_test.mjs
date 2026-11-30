@@ -1,7 +1,7 @@
 // Uji Rheus LLM (Cloudflare Worker) tanpa akun Cloudflare: Workers AI & internet ditiru.
 //   node eval/worker_test.mjs
 import assert from "node:assert/strict";
-import worker, { rank, parseCaptions, systemPrompt, chooseTrack } from "../cloud/rheus-llm/worker.js";
+import worker, { rank, parseCaptions, systemPrompt, chooseTrack, videoChunks, pickChunks, normalizeWhisper, WHISPER, WHISPER_OLD } from "../cloud/rheus-llm/worker.js";
 
 const now = Date.now() / 1000;
 const KB = { docs: [
@@ -23,6 +23,11 @@ const env = {
   KNOWLEDGE_URL: "https://x/knowledge.json",
   AI: { run: async (model, opts) => {
     lastAI = { model, opts };
+    if (model === WHISPER) {
+      if (env.whisperFail) throw new Error("model turbo tidak tersedia");
+      return { text: "halo semua apa kabar", transcription_info: { language: "id" }, segments: [{ start: 0, end: 2.5, text: " halo semua" }, { start: 2.5, end: 4, text: "apa kabar " }] };
+    }
+    if (model === WHISPER_OLD) return { text: "halo dunia", words: [{ word: "halo", start: 0, end: 0.5 }, { word: "dunia", start: 0.5, end: 1 }, { word: "lagi", start: 12, end: 12.4 }] };
     return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"response":"Harga beras naik [1]."}\n\ndata: [DONE]\n\n')); c.close(); } });
   } },
 };
@@ -93,5 +98,43 @@ r = await call("/transcript?v=abcdefghijk&lang=orig");
 assert.equal(JSON.parse(r.text).target, "orig");
 r = await call("/transcript?v=abcdefghijk&lang=%3Cscript%3E");
 assert.equal(JSON.parse(r.text).target, "id");   // masukan aneh → default
+
+// /ask-video: tanya jawab isi video
+const paras = Array.from({ length: 40 }, (_, i) => ({ start: i * 30, text: (i === 25 ? "resep rendang memakai santan kental dan bumbu rempah " : "obrolan pembuka tentang hal lain ") .repeat(12) }));
+const ch = videoChunks(paras);
+assert.ok(ch.length > 10 && ch[0].start === 0);
+const pk = pickChunks(ch, "bagaimana resep rendang santan", 3000);
+assert.ok(pk.some((c) => c.x.includes("rendang")), "bagian yang relevan terpilih");
+assert.equal(pk[0].start, 0);                                   // pembuka selalu ikut
+assert.ok(pk.every((c, i) => i === 0 || c.start > pk[i - 1].start)); // urut waktu
+assert.equal(pickChunks(ch.slice(0, 2), "apa saja").length, 2); // video pendek: semua bagian
+r = await call("/ask-video", { title: "Masak", paragraphs: paras, messages: [{ role: "user", content: "bagaimana resep rendang santan?" }] });
+assert.match(r.text, /^event: sources\ndata: \[\{"start":/);
+const vsys = lastAI.opts.messages[0].content;
+assert.match(vsys, /HANYA berdasarkan TRANSKRIP/);
+assert.match(vsys, /\[12:00\][^\n]*resep rendang/);
+assert.match(vsys, /\[1[35]:00\]/);   // tetangga bagian relevan ikut
+assert.ok(vsys.length < 16000);
+r = await call("/ask-video", { title: "x", paragraphs: [], messages: [{ role: "user", content: "apa?" }] });
+assert.equal(r.res.status, 400);
+
+// /whisper: model turbo, lalu cadangan whisper lama
+const wav = Buffer.alloc(2000, 1).toString("base64");
+r = await call("/whisper", { audio: wav, language: "id" });
+let w = JSON.parse(r.text);
+assert.equal(w.language, "id");
+assert.deepEqual(w.segments[0], { start: 0, end: 2.5, text: "halo semua" });
+assert.equal(lastAI.opts.language, "id");
+assert.equal(typeof lastAI.opts.audio, "string");
+env.whisperFail = true;
+r = await call("/whisper", { audio: wav });
+w = JSON.parse(r.text);
+assert.equal(w.model, WHISPER_OLD);
+assert.ok(Array.isArray(lastAI.opts.audio) && lastAI.opts.audio.length === 2000);
+assert.equal(w.segments.length, 2);                              // kata dikelompokkan per ±8 dtk
+env.whisperFail = false;
+r = await call("/whisper", { audio: "" });
+assert.equal(r.res.status, 400);
+assert.deepEqual(normalizeWhisper({ text: "hai" }).segments, [{ start: 0, end: 0, text: "hai" }]);
 
 console.log("Rheus LLM worker: semua uji lulus ✓");

@@ -59,4 +59,6 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
     // Chrome Custom Tab untuk login Google di Musik Online.
     implementation("androidx.browser:browser:1.8.0")
+    // Notifikasi berita besar & pergerakan Bitcoin: pengecekan berkala di latar belakang.
+    implementation("androidx.work:work-runtime:2.9.1")
 }

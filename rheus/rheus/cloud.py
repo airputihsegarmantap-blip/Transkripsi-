@@ -21,7 +21,7 @@ import time
 
 import orjson
 
-from . import __version__, btc, config, fetch, learn, news, radio, transcriptbot
+from . import __version__, btc, config, crypto, fetch, learn, news, radio, transcriptbot
 
 FILES_VERSION = 2
 
@@ -127,6 +127,7 @@ async def run(out: str, skip_radio_hours: float = 6) -> dict:
         timed("viral-id", news.build_viral(brain, memory, hoax, "id", now)),
         timed("viral-us", news.build_viral(brain, memory, hoax, "us", now)),
         *(timed(f"btc-{tf}", btc.analyze(tf)) for tf in btc.TFS),
+        timed("crypto", crypto.top100()),
     )
     snap = {k: v for k, v in results if v is not None}
 

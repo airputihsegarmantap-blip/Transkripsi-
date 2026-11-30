@@ -1,8 +1,8 @@
-# SiLengkap 2.0
+# SiLengkap 2.1
 
 <img src="web/icon-192.png" alt="Logo SiLengkap" width="88">
 
-**Transkripsi video, berita terverifikasi, analisa Bitcoin, radio, dan gim dalam satu aplikasi Android.**
+**Transkripsi video, berita terverifikasi, analisa Bitcoin, kripto top 100, radio, dan gim dalam satu aplikasi Android.**
 Prinsip: **Fast · Accurate · Cool**.
 
 | Bagian | Isi | Berjalan di |
@@ -35,12 +35,15 @@ Versi sebelumnya bergantung pada server gratis. Server itu tertidur, sehingga ap
 
 | Menu | Isi |
 |---|---|
-| 🎬 Transkripsi Video | Link YouTube → transkrip rapi + ringkasan cepat (di HP) + **Ringkasan AI** oleh Rheus. Pilihan bahasa: terjemahkan ke Indonesia, bahasa asli, atau English |
+| 🎬 Transkripsi Video | Link YouTube → transkrip rapi + ringkasan cepat (di HP) + **Ringkasan AI** + **Tanya isi video**. Atau **file audio/video dari HP** → disalin Whisper. Simpan sebagai .txt / .md / .srt |
 | 💹 Berita Finansial | Saham, valas, kripto, perbankan, emas, makro — pilihan 🇮🇩 Indonesia / 🇺🇸 USA |
 | 💻 Berita Teknologi | AI, gadget, aplikasi, keamanan siber, startup, game, sains — pilihan 🇮🇩 / 🇺🇸 |
 | 📈 Prediksi Arah Bitcoin | Harga live, grafik 24j/7h/30h, arah, probabilitas, uji balik |
+| 🪙 Kripto Top 100 | 100 koin terbesar (CoinGecko): harga US$/Rupiah, perubahan 1j/24j/7h, grafik 7 hari, kapitalisasi, volume, suplai, ATH |
 | 📰 Berita Utama | Nasional & Internasional (Militer, Ekonomi, Hubungan Antarnegara, Geopolitik) |
 | 🔥 Berita Viral | Indonesia / USA, per media sosial & kategori |
+| 🔎 Cari Berita | Cari di semua berita 48 jam terakhir (judul & cuplikan), filter kategori & "hanya terverifikasi" |
+| 🔖 Simpanan | Riwayat transkrip (dibuka ulang tanpa internet) & berita yang disimpan |
 | 📻 Radio | Stasiun gratis Indonesia & USA — tetap berbunyi saat layar mati, sambung ulang otomatis |
 | 🎵 Musik Online | **Pemutar mini** YouTube Music yang melayang di dalam SiLengkap |
 | 🎮 Gim | 9 gim dengan musik & efek suara (**offline**) |
@@ -48,7 +51,24 @@ Versi sebelumnya bergantung pada server gratis. Server itu tertidur, sehingga ap
 
 Semua berita dibuka **di dalam aplikasi** dengan **Mode Baca** otomatis (isi artikel bersih tanpa iklan; tombol **Aa** untuk kembali ke halaman asli). Tema **gelap / terang / otomatis** ada di Pengaturan.
 
-## 🆕 Yang baru di 2.0
+## 🆕 Yang baru di 2.1
+
+| Fitur | Cara kerja | Batasan (jujur) |
+|---|---|---|
+| **Riwayat transkrip** | Setiap transkrip selesai disimpan di HP (IndexedDB), termasuk Ringkasan AI. Dibuka ulang dari menu **Simpanan** tanpa internet. | Hanya di HP ini, maks 60 transkrip (yang tertua terhapus). Hapus data aplikasi = riwayat hilang. |
+| **Simpan berita** | Tombol **Simpan** di dialog berita dan ikon 🔖 di hasil pencarian. | Yang disimpan judul + tautan; isi artikel tetap dibuka dari situs aslinya. |
+| **Simpan sebagai berkas** | Transkrip rapi (.txt), ringkasan + transkrip (.md), atau subtitle (.srt). Anda memilih folder lewat pemilih file Android. | .srt memakai stempel waktu subtitle asli, jadi presisinya mengikuti YouTube/Whisper. |
+| **Tanya isi video** | Pertanyaan dijawab Rheus LLM **hanya dari transkrip** (`POST /ask-video`). Untuk video panjang dipilih bagian yang paling relevan (BM25) + tetangganya, maks ±12 ribu karakter. Jawaban menyertakan stempel waktu yang bisa diketuk. | Model 3B: bisa keliru pada pertanyaan rumit. Bagian video yang tidak terpilih tidak "dibaca". |
+| **Cari Berita** | Pencarian BM25 di HP atas `knowledge.json` (semua berita 48 jam). Urut relevan/terbaru, filter kategori & terverifikasi. | Mencari judul + cuplikan (±220 karakter), bukan isi artikel penuh. |
+| **Notifikasi** (Pengaturan) | WorkManager memeriksa di latar belakang: headline Berita Utama yang **terverifikasi ≥3 media kredibel**, dan Bitcoin yang bergerak **≥3/5/10%** dalam ±24 jam. | Android membatasi pengecekan paling cepat tiap 15 menit, dan bisa lebih lambat saat hemat daya. Tanpa server push, jadi bisa terlambat. |
+| **Transkripsi file dari HP (Whisper)** | File audio/video dipilih dari HP, suaranya didekode di HP (MediaCodec) menjadi WAV 16 kHz mono, dipotong per ±60 dtk di titik paling sunyi, lalu disalin **Whisper large-v3-turbo** di Cloudflare Workers AI (`POST /whisper`). Model whisper lama menjadi cadangan. | **Tidak** mengunduh audio dari YouTube, karena melanggar ketentuan YouTube. Untuk video YouTube tanpa subtitle, video harus sudah ada di HP (mis. rekaman sendiri). Memakai kuota AI gratis harian yang sama dengan Tanya Rheus. Maks 2 jam per file. Tanpa terjemahan. |
+| **Kripto Top 100** | HP mengambil data live dari CoinGecko (`/coins/markets`, diperbarui tiap ±60 dtk saat halaman terbuka). Rheus Cloud menyimpan salinan (`crypto.json`) tiap ±30 menit sebagai cadangan bila CoinGecko membatasi (429) atau HP offline. | API publik CoinGecko punya batas permintaan per IP. Saat memakai cadangan, harga Rupiah dihitung dari US$ × kurs (ditandai ≈). Bukan saran keuangan. |
+
+**Uji otomatis baru:** `node eval/app_e2e.js` menjalankan tampilan di Chromium dengan jaringan tiruan dan menguji semua fitur di atas, juga di CI (workflow Build APK). `node eval/worker_test.mjs` menguji `/ask-video` & `/whisper`. Workflow **Rheus LLM** mencoba keduanya di Cloudflare sungguhan setelah deploy.
+
+> **Belum diverifikasi dari dokumentasi resmi:** skema masukan/keluaran Whisper di Workers AI, biaya "neuron" per menit audio, dan batas permintaan API publik CoinGecko. Dokumentasinya tidak bisa diakses saat fitur ini dibuat. Kode dibuat toleran terhadap beberapa format, dan pengecekan sungguhan dijalankan di GitHub Actions. Lihat hasil workflow sebelum mengandalkannya.
+
+## Yang baru di 2.0
 
 ### 📻 Radio tidak lagi putus-putus
 Dulu radio diputar oleh pemutar web di dalam aplikasi. Pemutar itu menolak aliran `http://`, tidak mengenal sebagian format, dimatikan Android saat layar mati, dan tidak pernah menyambung ulang. Sekarang radio diputar **ExoPlayer (Media3)** di layanan latar belakang (`RadioService.kt`):
@@ -227,6 +247,7 @@ python -m rheus.export_js ../web/tb3-const.js    # perbarui konstanta Transcript
 rheus/                 # Rheus
   rheus/cloud.py       #   satu putaran Rheus Cloud (dipanggil GitHub Actions)
   rheus/sources.py     #   media kredibel, cek fakta, clickbait
+  rheus/crypto.py      #   100 kripto teratas (CoinGecko) → crypto.json
   rheus/app.py         #   API (opsional)
   rheus/learn.py       #   machine learning online (River)
   rheus/transcriptbot.py
@@ -234,8 +255,9 @@ rheus/                 # Rheus
   tests/               #   uji otomatis
   Dockerfile
 web/                   # tampilan aplikasi (dibundel di APK)
-  app.js, silengkap.css, config.js, games/
+  app.js, silengkap.css, config.js, games/   # app.js: semua menu, termasuk Kripto, Cari, Simpanan
   transcriptbot.js, tb3-const.js   # TranscriptBot 3 di HP
-android/               # pembungkus Android
+android/               # pembungkus Android (AudioDecoder.kt: file → WAV 16 kHz; AlertWorker.kt: notifikasi)
+cloud/rheus-llm/       # Rheus LLM: /chat, /summarize, /ask-video, /whisper, /transcript
 eval/                  # evaluasi & benchmark (+ versi lama di eval/baseline untuk pembanding)
 ```

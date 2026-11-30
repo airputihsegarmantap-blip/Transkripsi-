@@ -535,3 +535,36 @@ body.has-mini main { padding-bottom: calc(var(--mini-h, 260px) + 24px); }
 body.has-mini .player { bottom: calc(var(--mini-h, 260px) + 8px); }
 body.has-mini .toast { bottom: calc(var(--mini-h, 260px) + 16px); }
 .mini-status { flex-direction: row; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ---------- SiLengkap 2.1: simpanan, cari, ekspor, kripto ---------- */
+.result-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; cursor: default; padding: 6px 0 6px 4px; }
+.result-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 4px; background: none; border: 0; text-align: left; color: var(--color-text); font: inherit; cursor: pointer; border-radius: var(--radius-sm); }
+.result-main:hover { background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.result-row .btn-icon i { font-size: 18px; color: var(--color-accent-300); }
+mark { background: color-mix(in srgb, var(--color-accent) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.hist-row { flex-direction: row; align-items: center; gap: 6px; padding: 8px 8px 8px 6px; }
+.hist-row .result-main { flex: 1; }
+.hist-row .tag i { margin-right: 4px; }
+.export-opt { flex-direction: row; align-items: center; gap: 14px; padding: 14px; border: 0; cursor: pointer; color: var(--color-text); font: inherit; width: 100%; }
+.export-opt > i { font-size: 26px; color: var(--color-accent); }
+.toggle-opt { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--color-border); }
+.toggle-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.seg-opt .chip-n { margin-left: 4px; }
+.para.flash { animation: paraflash 1.6s ease; border-radius: 8px; }
+@keyframes paraflash { 0%, 40% { background: color-mix(in srgb, var(--color-accent) 22%, transparent); } 100% { background: transparent; } }
+
+.coin-table { padding: 4px 0; gap: 0; }
+.coin-row {
+  display: grid; grid-template-columns: 30px minmax(0, 1.6fr) 90px minmax(0, 1fr) 72px; align-items: center; gap: 8px;
+  padding: 10px 12px; background: none; border: 0; border-top: 1px solid var(--color-divider); color: var(--color-text); font: inherit; text-align: left; cursor: pointer; width: 100%;
+}
+.coin-row:hover { background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.coin-head { cursor: default; border-top: 0; font-size: 12px; color: var(--color-text-muted); padding-top: 6px; padding-bottom: 6px; }
+.coin-head:hover { background: none; }
+.coin-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.coin-name img, .coin-name > i { width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0; font-size: 22px; color: var(--color-neutral-500); }
+.spark { display: block; }
+@media (max-width: 520px) {
+  .coin-row { grid-template-columns: 26px minmax(0, 1.4fr) minmax(0, 1fr) 64px; padding: 10px 8px; }
+  .hide-sm { display: none; }
+}
